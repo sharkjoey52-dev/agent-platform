@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { FEATURE_FORM_URL } from "@/lib/config";
+import AdBanner from "@/components/AdBanner";
 
 const ITEMS = [
   {
@@ -52,6 +53,8 @@ export default async function MenuPage() {
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-12">
+      <AdBanner />
+
       <div className="mb-10 text-center">
         <p className="text-3xl text-accent">✦</p>
         <h1 className="mt-3 text-3xl sm:text-4xl">Welcome back</h1>
