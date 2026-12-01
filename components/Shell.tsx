@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { FEATURE_FORM_URL } from "@/lib/config";
 
 const LINKS = [
   { href: "/menu", label: "Menu", icon: "🏠" },
@@ -95,6 +96,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="border-t border-white/10 px-3 py-3">
+          <a
+            href={FEATURE_FORM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-[#c2c0b6] hover:bg-white/5"
+          >
+            <span className="w-5 text-center">💡</span>
+            Request a feature
+          </a>
           <button
             onClick={signOut}
             className="w-full rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-white/5 hover:text-white"

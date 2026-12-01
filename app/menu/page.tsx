@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { FEATURE_FORM_URL } from "@/lib/config";
 
 const ITEMS = [
   {
@@ -71,6 +72,21 @@ export default async function MenuPage() {
             <p className="mt-1 text-sm text-muted">{item.text}</p>
           </Link>
         ))}
+
+        <a
+          href={FEATURE_FORM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="card group transition hover:border-accent hover:bg-surface-2"
+        >
+          <div className="mb-3 text-3xl">💡</div>
+          <h2 className="font-semibold group-hover:text-accent">
+            Request a feature
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Tell us what you would like to see next.
+          </p>
+        </a>
 
         {COMING_SOON.map((item) => (
           <div key={item.title} className="card opacity-50">
