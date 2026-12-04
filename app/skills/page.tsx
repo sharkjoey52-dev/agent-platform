@@ -3,12 +3,14 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { slugify } from "@/lib/commands";
 
 type Skill = {
   id: string;
   name: string;
   description: string | null;
   instructions: string;
+  slash: string | null;
 };
 
 const STARTERS = [
@@ -39,6 +41,7 @@ export default function SkillsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [slash, setSlash] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -46,7 +49,7 @@ export default function SkillsPage() {
     const supabase = createClient();
     const { data } = await supabase
       .from("skills")
-      .select("id, name, description, instructions")
+      .select("id, name, description, instructions, slash")
       .order("created_at", { ascending: false });
     if (data) setSkills(data);
   }, []);
@@ -69,20 +72,33 @@ export default function SkillsPage() {
     setSaving(true);
     setMessage("");
 
+    const command = slash.trim() ? slugify(slash) : null;
+    if (slash.trim() && !command) {
+      setMessage("Use letters or numbers for the slash command.");
+      setSaving(false);
+      return;
+    }
+
     const supabase = createClient();
     const { error } = await supabase.from("skills").insert({
       user_id: userId,
       name: name.trim(),
       description: description.trim() || null,
       instructions: instructions.trim(),
+      slash: command,
     });
 
     if (error) {
-      setMessage(error.message);
+      setMessage(
+        error.message.includes("skills_user_slash_idx")
+          ? `You already have a command called /${command}.`
+          : error.message
+      );
     } else {
       setName("");
       setDescription("");
       setInstructions("");
+      setSlash("");
       setMessage("Skill saved.");
       load();
     }
@@ -113,9 +129,10 @@ export default function SkillsPage() {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-8">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Skills</h1>
+        <h1 className="text-3xl tracking-tight">Skills</h1>
         <p className="mt-1 text-sm text-muted">
-          Reusable instructions you can attach to any agent.
+          Reusable instructions you can attach to any agent. Give one a slash
+          command to use it from the chat box.
         </p>
       </div>
 
@@ -160,6 +177,13 @@ export default function SkillsPage() {
             rows={5}
             className="input"
           />
+          <input
+            type="text"
+            placeholder="Slash command (optional, e.g. study-tips for /study-tips)"
+            value={slash}
+            onChange={(e) => setSlash(e.target.value)}
+            className="input"
+          />
           <button type="submit" disabled={saving} className="btn-primary">
             {saving ? "Saving..." : "Save skill"}
           </button>
@@ -179,7 +203,14 @@ export default function SkillsPage() {
                 className="flex items-start justify-between gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2"
               >
                 <div className="min-w-0">
-                  <p className="font-medium">{s.name}</p>
+                  <p className="font-medium">
+                    {s.name}
+                    {s.slash && (
+                      <span className="ml-2 rounded bg-accent/20 px-1.5 py-0.5 text-xs">
+                        /{s.slash}
+                      </span>
+                    )}
+                  </p>
                   {s.description && (
                     <p className="text-sm text-muted">{s.description}</p>
                   )}

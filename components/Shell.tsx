@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/chat", label: "Chat", icon: "💬" },
   { href: "/projects", label: "Projects", icon: "📁" },
   { href: "/agents", label: "Agents", icon: "🤖" },
+  { href: "/schedules", label: "Schedules", icon: "⏰" },
   { href: "/computers", label: "Computers", icon: "🖥️" },
   { href: "/skills", label: "Skills", icon: "✨" },
   { href: "/connectors", label: "Connectors", icon: "🔌" },

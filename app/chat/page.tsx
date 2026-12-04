@@ -16,6 +16,7 @@ import {
   uploadAttachments,
   type Attachment,
 } from "@/lib/uploads";
+import { BUILTIN_COMMANDS, activeCommandQuery, type SlashCommand } from "@/lib/commands";
 
 type Agent = {
   id: string;
@@ -47,6 +48,7 @@ export default function ChatPage() {
   const [pending, setPending] = useState<PendingCmd[]>([]);
   const [commandBusy, setCommandBusy] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [savedCommands, setSavedCommands] = useState<SlashCommand[]>([]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [loadingConvo, setLoadingConvo] = useState(false);
@@ -60,7 +62,6 @@ export default function ChatPage() {
   const agentStyle = normStyle(agent?.avatar_style);
   const agentColor = normColor(agent?.avatar_color);
 
-  // The project this chat is in: the saved one for an open chat, or the picked one for a new chat
   const activeProjectId = conversationId
     ? (convos.find((c) => c.id === conversationId)?.project_id ?? null)
     : selectedProjectId || null;
@@ -68,6 +69,19 @@ export default function ChatPage() {
   function projectName(id: string | null): string | null {
     if (!id) return null;
     return projects.find((p) => p.id === id)?.name ?? null;
+  }
+
+  // Commands matching what has been typed after the slash
+  const allCommands = [...BUILTIN_COMMANDS, ...savedCommands];
+  const commandQuery = activeCommandQuery(input);
+  const commandMatches =
+    commandQuery === null
+      ? []
+      : allCommands.filter((c) => c.slash.startsWith(commandQuery)).slice(0, 8);
+
+  function pickCommand(c: SlashCommand) {
+    setInput(c.text);
+    setTimeout(() => textareaRef.current?.focus(), 0);
   }
 
   const loadConvos = useCallback(async (id: string) => {
@@ -104,6 +118,19 @@ export default function ChatPage() {
         .select("id, name")
         .order("created_at", { ascending: false });
       setProjects(projRes.data ?? []);
+
+      const cmdRes = await supabase
+        .from("skills")
+        .select("slash, name, instructions")
+        .not("slash", "is", null);
+      setSavedCommands(
+        (cmdRes.data ?? []).map((s) => ({
+          slash: s.slash as string,
+          name: s.name as string,
+          text: `${s.instructions as string}\n\n`,
+          builtin: false,
+        }))
+      );
 
       setReady(true);
     });
@@ -216,7 +243,6 @@ export default function ChatPage() {
     setPendingFiles((current) => current.filter((_, i) => i !== index));
   }
 
-  // Sends one message to the agent and shows the reply
   async function postMessage(text: string, uploaded: Attachment[]) {
     const wasNew = !conversationId;
     setError("");
@@ -278,8 +304,6 @@ export default function ChatPage() {
     await postMessage(text, uploaded);
   }
 
-  // Allow runs the command and sends the output back to the agent.
-  // Deny tells the agent, so it can carry on without it.
   async function handleCommand(p: PendingCmd, action: "allow" | "deny") {
     setCommandBusy(p.id);
     setError("");
@@ -314,6 +338,11 @@ export default function ChatPage() {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (commandMatches.length > 0 && e.key === "Tab") {
+      e.preventDefault();
+      pickCommand(commandMatches[0]);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
@@ -348,7 +377,6 @@ export default function ChatPage() {
         />
       )}
 
-      {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-white/10 bg-[#1f1e1d] transition-transform md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
@@ -479,22 +507,16 @@ export default function ChatPage() {
             <Link href="/skills" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Skills
             </Link>
-            <Link
-              href="/computers"
-              className="rounded-lg px-2 py-1.5 hover:bg-white/5"
-            >
+            <Link href="/schedules" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
+              Schedules
+            </Link>
+            <Link href="/computers" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Computers
             </Link>
-            <Link
-              href="/connectors"
-              className="rounded-lg px-2 py-1.5 hover:bg-white/5"
-            >
+            <Link href="/connectors" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Connectors
             </Link>
-            <Link
-              href="/dashboard"
-              className="rounded-lg px-2 py-1.5 hover:bg-white/5"
-            >
+            <Link href="/dashboard" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Keys
             </Link>
           </div>
@@ -507,7 +529,6 @@ export default function ChatPage() {
         </div>
       </aside>
 
-      {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
           <button
@@ -582,6 +603,9 @@ export default function ChatPage() {
                     Starting in 📁 {projectName(selectedProjectId)}
                   </p>
                 )}
+                <p className="mt-3 text-xs text-[#9b9a95]">
+                  Type / for shortcuts
+                </p>
               </div>
             ) : (
               messages.map((m, i) =>
@@ -681,7 +705,31 @@ export default function ChatPage() {
 
         {agents.length > 0 && (
           <div className="px-4 pb-4">
-            <div className="mx-auto w-full max-w-3xl">
+            <div className="relative mx-auto w-full max-w-3xl">
+              {commandMatches.length > 0 && (
+                <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-white/10 bg-[#30302e] shadow-2xl">
+                  {commandMatches.map((c) => (
+                    <button
+                      key={c.slash}
+                      type="button"
+                      onClick={() => pickCommand(c)}
+                      className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition hover:bg-white/10"
+                    >
+                      <span>
+                        <span className="font-mono text-[#e8a085]">/{c.slash}</span>
+                        <span className="ml-3 text-[#c2c0b6]">{c.name}</span>
+                      </span>
+                      {!c.builtin && (
+                        <span className="text-xs text-[#9b9a95]">yours</span>
+                      )}
+                    </button>
+                  ))}
+                  <p className="border-t border-white/10 px-4 py-1.5 text-xs text-[#9b9a95]">
+                    Tab to pick the first one
+                  </p>
+                </div>
+              )}
+
               {pendingFiles.length > 0 && (
                 <div className="mb-2 flex flex-wrap gap-2">
                   {pendingFiles.map((f, i) => (
@@ -733,7 +781,7 @@ export default function ChatPage() {
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={onKeyDown}
                   rows={1}
-                  placeholder={`Message ${agent?.name ?? "your agent"}`}
+                  placeholder={`Message ${agent?.name ?? "your agent"}  (type / for shortcuts)`}
                   className="max-h-52 flex-1 resize-none bg-transparent px-3 py-2 text-[15px] outline-none placeholder:text-[#9b9a95]"
                 />
                 <VoiceButton onText={addSpokenText} />

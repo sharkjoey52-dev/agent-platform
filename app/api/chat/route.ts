@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { decrypt } from "@/lib/crypto";
 import { authHeaders, chatUrl, providerFormat } from "@/lib/providers";
 import { imageMimeFor, supportsImages } from "@/lib/vision";
+import { compactHistory } from "@/lib/compact";
 
 const MAX_FILE_CHARS = 60000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -206,19 +207,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: userMsgError.message }, { status: 500 });
   }
 
-  // 6. Load the most recent 30 messages, oldest first
-  const { data: historyData } = await supabase
-    .from("messages")
-    .select("role, content")
-    .eq("conversation_id", conversationId)
-    .in("role", ["user", "assistant"])
-    .order("created_at", { ascending: false })
-    .limit(30);
+  // 6. Compact older messages into a summary, and load the recent ones
+  const { summary, recent } = await compactHistory(
+    supabase,
+    conversationId,
+    agent.provider,
+    apiKey,
+    agent.model
+  );
 
-  const history = (historyData ?? []).reverse() as {
-    role: "user" | "assistant";
-    content: string;
-  }[];
+  if (summary) {
+    systemPrompt = `${systemPrompt}\n\nSummary of earlier messages in this chat, for context:\n${summary}`;
+  }
+
+  const history = recent as { role: "user" | "assistant"; content: string }[];
 
   // 7. Read the attached files: text goes into the message, pictures are sent as images
   let fileBlock = "";
