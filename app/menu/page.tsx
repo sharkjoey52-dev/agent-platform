@@ -5,36 +5,13 @@ import { FEATURE_FORM_URL } from "@/lib/config";
 import AdBanner from "@/components/AdBanner";
 
 const ITEMS = [
-  {
-    href: "/chat",
-    title: "Chat",
-    text: "Talk to one of your agents.",
-    icon: "💬",
-  },
-  {
-    href: "/agents",
-    title: "Agents",
-    text: "Create and manage your agents.",
-    icon: "🤖",
-  },
-  {
-    href: "/skills",
-    title: "Skills",
-    text: "Reusable instructions for your agents.",
-    icon: "✨",
-  },
-  {
-    href: "/connectors",
-    title: "Connectors",
-    text: "Link your apps, like Gmail.",
-    icon: "🔌",
-  },
-  {
-    href: "/dashboard",
-    title: "API keys",
-    text: "Add and remove your saved keys.",
-    icon: "🔑",
-  },
+  { href: "/chat", title: "Chat", text: "Talk to one of your agents.", icon: "💬" },
+  { href: "/projects", title: "Projects", text: "Group chats and give them shared instructions.", icon: "📁" },
+  { href: "/agents", title: "Agents", text: "Create and manage your agents.", icon: "🤖" },
+  { href: "/skills", title: "Skills", text: "Reusable instructions for your agents.", icon: "✨" },
+  { href: "/computers", title: "Computers", text: "Let agents run commands on your own computer.", icon: "🖥️" },
+  { href: "/connectors", title: "Connectors", text: "Link your apps, like Gmail.", icon: "🔌" },
+  { href: "/dashboard", title: "API keys", text: "Add and remove your saved keys.", icon: "🔑" },
 ];
 
 const COMING_SOON = [
@@ -69,9 +46,7 @@ export default async function MenuPage() {
             className="card group transition hover:border-accent hover:bg-surface-2"
           >
             <div className="mb-3 text-3xl">{item.icon}</div>
-            <h2 className="font-semibold group-hover:text-accent">
-              {item.title}
-            </h2>
+            <h2 className="font-semibold group-hover:text-accent">{item.title}</h2>
             <p className="mt-1 text-sm text-muted">{item.text}</p>
           </Link>
         ))}
@@ -83,21 +58,15 @@ export default async function MenuPage() {
           className="card group transition hover:border-accent hover:bg-surface-2"
         >
           <div className="mb-3 text-3xl">💡</div>
-          <h2 className="font-semibold group-hover:text-accent">
-            Request a feature
-          </h2>
-          <p className="mt-1 text-sm text-muted">
-            Tell us what you would like to see next.
-          </p>
+          <h2 className="font-semibold group-hover:text-accent">Request a feature</h2>
+          <p className="mt-1 text-sm text-muted">Tell us what you would like to see next.</p>
         </a>
 
         {COMING_SOON.map((item) => (
           <div key={item.title} className="card opacity-50">
             <div className="mb-3 text-3xl">{item.icon}</div>
             <h2 className="font-semibold">{item.title}</h2>
-            <p className="mt-1 text-sm text-muted">
-              {item.text} Coming soon.
-            </p>
+            <p className="mt-1 text-sm text-muted">{item.text} Coming soon.</p>
           </div>
         ))}
       </div>

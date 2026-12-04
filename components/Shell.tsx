@@ -9,7 +9,9 @@ import { FEATURE_FORM_URL } from "@/lib/config";
 const LINKS = [
   { href: "/menu", label: "Menu", icon: "🏠" },
   { href: "/chat", label: "Chat", icon: "💬" },
+  { href: "/projects", label: "Projects", icon: "📁" },
   { href: "/agents", label: "Agents", icon: "🤖" },
+  { href: "/computers", label: "Computers", icon: "🖥️" },
   { href: "/skills", label: "Skills", icon: "✨" },
   { href: "/connectors", label: "Connectors", icon: "🔌" },
   { href: "/dashboard", label: "API keys", icon: "🔑" },

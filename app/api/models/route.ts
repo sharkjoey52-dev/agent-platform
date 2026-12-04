@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { decrypt } from "@/lib/crypto";
 import { authHeaders, modelsUrl } from "@/lib/providers";
+import { supportsImages } from "@/lib/vision";
 
 // Models that can't chat, so we hide them from the list
 const SKIP = [
@@ -95,7 +96,13 @@ export async function GET(request: Request) {
 
     ids.sort((a, b) => a.localeCompare(b));
 
-    return NextResponse.json({ provider: keyRow.provider, models: ids });
+    const visionModels = ids.filter((id) => supportsImages(id));
+
+    return NextResponse.json({
+      provider: keyRow.provider,
+      models: ids,
+      visionModels,
+    });
   } catch {
     return NextResponse.json(
       { error: "Could not reach the model provider" },

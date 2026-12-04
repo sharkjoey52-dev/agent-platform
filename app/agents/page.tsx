@@ -98,6 +98,7 @@ export default function AgentsPage() {
   );
   const [keyId, setKeyId] = useState("");
   const [models, setModels] = useState<string[]>([]);
+  const [visionModels, setVisionModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState("");
   const [modelChoice, setModelChoice] = useState("");
@@ -168,6 +169,7 @@ export default function AgentsPage() {
       setModelsLoading(true);
       setModelsError("");
       setModels([]);
+      setVisionModels([]);
       setModelChoice("");
       setCustomModel("");
 
@@ -180,6 +182,7 @@ export default function AgentsPage() {
           setModelChoice(OTHER);
         } else {
           setModels(json.models);
+          setVisionModels(json.visionModels ?? []);
         }
       } catch {
         if (!cancelled) {
@@ -372,11 +375,19 @@ export default function AgentsPage() {
                 </option>
                 {models.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {visionModels.includes(m) ? `👁 ${m}` : m}
                   </option>
                 ))}
                 <option value={OTHER}>Other (type or paste a name)...</option>
               </select>
+
+              {models.length > 0 && (
+                <p className="text-xs text-muted">
+                  👁 means the model can read pictures. This is a best guess
+                  from the model name, so if a picture fails, try another
+                  model.
+                </p>
+              )}
 
               {modelsError && (
                 <p className="text-xs text-yellow-400">
@@ -406,7 +417,7 @@ export default function AgentsPage() {
                           onClick={() => setCustomModel(m)}
                           className="truncate rounded px-2 py-1 text-left text-sm transition hover:bg-line"
                         >
-                          {m}
+                          {visionModels.includes(m) ? `👁 ${m}` : m}
                         </button>
                       ))}
                     </div>

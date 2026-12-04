@@ -6,6 +6,16 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import AgentAvatar, { normColor, normStyle } from "@/components/AgentAvatar";
 import MessageContent from "@/components/MessageContent";
+import VoiceButton from "@/components/VoiceButton";
+import {
+  ACCEPT,
+  MAX_FILES,
+  MAX_FILE_BYTES,
+  formatSize,
+  isAllowed,
+  uploadAttachments,
+  type Attachment,
+} from "@/lib/uploads";
 
 type Agent = {
   id: string;
@@ -14,34 +24,57 @@ type Agent = {
   avatar_style: string | null;
   avatar_color: string | null;
 };
-type Convo = { id: string; title: string | null };
-type ChatMessage = { role: "user" | "assistant"; content: string };
+type Convo = { id: string; title: string | null; project_id: string | null };
+type Project = { id: string; name: string };
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  attachments?: Attachment[];
+};
+type PendingCmd = { id: string; command: string };
 
 export default function ChatPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
+  const [userId, setUserId] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agentId, setAgentId] = useState("");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
   const [convos, setConvos] = useState<Convo[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pending, setPending] = useState<PendingCmd[]>([]);
+  const [commandBusy, setCommandBusy] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [loadingConvo, setLoadingConvo] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const agent = agents.find((a) => a.id === agentId);
   const agentStyle = normStyle(agent?.avatar_style);
   const agentColor = normColor(agent?.avatar_color);
 
+  // The project this chat is in: the saved one for an open chat, or the picked one for a new chat
+  const activeProjectId = conversationId
+    ? (convos.find((c) => c.id === conversationId)?.project_id ?? null)
+    : selectedProjectId || null;
+
+  function projectName(id: string | null): string | null {
+    if (!id) return null;
+    return projects.find((p) => p.id === id)?.name ?? null;
+  }
+
   const loadConvos = useCallback(async (id: string) => {
     const supabase = createClient();
     const { data } = await supabase
       .from("conversations")
-      .select("id, title")
+      .select("id, title, project_id")
       .eq("agent_id", id)
       .order("created_at", { ascending: false })
       .limit(30);
@@ -55,6 +88,8 @@ export default function ChatPage() {
         router.push("/login");
         return;
       }
+      setUserId(data.user.id);
+
       const res = await supabase
         .from("agents")
         .select("id, name, model, avatar_style, avatar_color")
@@ -63,6 +98,13 @@ export default function ChatPage() {
         setAgents(res.data);
         setAgentId(res.data[0]?.id ?? "");
       }
+
+      const projRes = await supabase
+        .from("projects")
+        .select("id, name")
+        .order("created_at", { ascending: false });
+      setProjects(projRes.data ?? []);
+
       setReady(true);
     });
   }, [router]);
@@ -73,9 +115,8 @@ export default function ChatPage() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sending]);
+  }, [messages, sending, pending]);
 
-  // Make the message box grow as you type
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -86,6 +127,8 @@ export default function ChatPage() {
   function newChat() {
     setConversationId(null);
     setMessages([]);
+    setPending([]);
+    setPendingFiles([]);
     setError("");
     setSidebarOpen(false);
   }
@@ -106,12 +149,26 @@ export default function ChatPage() {
     const supabase = createClient();
     const { data } = await supabase
       .from("messages")
-      .select("role, content")
+      .select("role, content, attachments")
       .eq("conversation_id", id)
       .in("role", ["user", "assistant"])
       .order("created_at", { ascending: true });
 
-    setMessages((data ?? []) as ChatMessage[]);
+    const { data: waiting } = await supabase
+      .from("pending_commands")
+      .select("id, command")
+      .eq("conversation_id", id)
+      .eq("status", "pending")
+      .order("created_at", { ascending: true });
+
+    setMessages(
+      (data ?? []).map((m) => ({
+        role: m.role as ChatMessage["role"],
+        content: (m.content as string) ?? "",
+        attachments: (m.attachments as Attachment[] | null) ?? [],
+      }))
+    );
+    setPending((waiting ?? []) as PendingCmd[]);
     setLoadingConvo(false);
   }
 
@@ -129,22 +186,57 @@ export default function ChatPage() {
     loadConvos(agentId);
   }
 
-  async function send(e?: React.FormEvent) {
-    e?.preventDefault();
-    const text = input.trim();
-    if (!text || !agentId || sending) return;
+  function addFiles(list: FileList | null) {
+    if (!list) return;
+    const accepted: File[] = [];
+    const rejected: string[] = [];
 
+    for (const f of Array.from(list)) {
+      if (!isAllowed(f)) {
+        rejected.push(`${f.name} (file type not supported yet)`);
+      } else if (f.size > MAX_FILE_BYTES) {
+        rejected.push(`${f.name} (over 5 MB)`);
+      } else {
+        accepted.push(f);
+      }
+    }
+
+    if (rejected.length > 0) {
+      setError(`Not added: ${rejected.join(", ")}`);
+    }
+    setPendingFiles((current) => [...current, ...accepted].slice(0, MAX_FILES));
+  }
+
+  function onPickFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    addFiles(e.target.files);
+    e.target.value = "";
+  }
+
+  function removePending(index: number) {
+    setPendingFiles((current) => current.filter((_, i) => i !== index));
+  }
+
+  // Sends one message to the agent and shows the reply
+  async function postMessage(text: string, uploaded: Attachment[]) {
     const wasNew = !conversationId;
-    setInput("");
     setError("");
     setSending(true);
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    setMessages((m) => [
+      ...m,
+      { role: "user", content: text, attachments: uploaded },
+    ]);
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agentId, conversationId, message: text }),
+        body: JSON.stringify({
+          agentId,
+          conversationId,
+          message: text,
+          attachments: uploaded,
+          projectId: wasNew ? selectedProjectId || null : null,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -152,6 +244,7 @@ export default function ChatPage() {
       } else {
         setConversationId(json.conversationId);
         setMessages((m) => [...m, { role: "assistant", content: json.reply }]);
+        setPending((p) => [...p, ...((json.pending ?? []) as PendingCmd[])]);
         if (wasNew) loadConvos(agentId);
       }
     } catch {
@@ -160,11 +253,75 @@ export default function ChatPage() {
     setSending(false);
   }
 
+  async function send(e?: React.FormEvent) {
+    e?.preventDefault();
+    const text = input.trim();
+    if ((!text && pendingFiles.length === 0) || !agentId || sending) return;
+
+    const filesToSend = pendingFiles;
+    setInput("");
+    setPendingFiles([]);
+    setError("");
+
+    let uploaded: Attachment[] = [];
+    try {
+      if (filesToSend.length > 0) {
+        uploaded = await uploadAttachments(filesToSend, userId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+      setInput(text);
+      setPendingFiles(filesToSend);
+      return;
+    }
+
+    await postMessage(text, uploaded);
+  }
+
+  // Allow runs the command and sends the output back to the agent.
+  // Deny tells the agent, so it can carry on without it.
+  async function handleCommand(p: PendingCmd, action: "allow" | "deny") {
+    setCommandBusy(p.id);
+    setError("");
+
+    const res = await fetch(`/api/commands/${p.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const json = await res.json().catch(() => ({}));
+    setCommandBusy(null);
+    setPending((list) => list.filter((x) => x.id !== p.id));
+
+    if (!res.ok) {
+      setError(json.error ?? "Could not run the command");
+      return;
+    }
+
+    if (action === "deny") {
+      await postMessage(
+        `I didn't allow the command \`${p.command}\`. Carry on without it.`,
+        []
+      );
+      return;
+    }
+
+    const shown = json.output ? json.output : "(no output)";
+    await postMessage(
+      `Output of \`${p.command}\` (exit code ${json.exitCode}):\n\n${shown}`,
+      []
+    );
+  }
+
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
     }
+  }
+
+  function addSpokenText(text: string) {
+    setInput((current) => (current ? `${current} ${text}` : text));
   }
 
   async function signOut() {
@@ -274,27 +431,37 @@ export default function ChatPage() {
                 <p className="px-2 text-sm text-[#9b9a95]">No chats yet.</p>
               ) : (
                 <ul className="flex flex-col gap-0.5">
-                  {convos.map((c) => (
-                    <li key={c.id} className="group relative">
-                      <button
-                        onClick={() => openConvo(c.id)}
-                        className={`w-full truncate rounded-lg px-2 py-2 pr-8 text-left text-sm transition ${
-                          c.id === conversationId
-                            ? "bg-white/10 text-white"
-                            : "text-[#c2c0b6] hover:bg-white/5"
-                        }`}
-                      >
-                        {c.title || "Untitled chat"}
-                      </button>
-                      <button
-                        onClick={() => deleteConvo(c.id)}
-                        className="absolute right-2 top-1/2 hidden -translate-y-1/2 text-xs text-[#9b9a95] hover:text-red-400 group-hover:block"
-                        aria-label="Delete chat"
-                      >
-                        ✕
-                      </button>
-                    </li>
-                  ))}
+                  {convos.map((c) => {
+                    const pName = projectName(c.project_id);
+                    return (
+                      <li key={c.id} className="group relative">
+                        <button
+                          onClick={() => openConvo(c.id)}
+                          className={`w-full rounded-lg px-2 py-2 pr-8 text-left text-sm transition ${
+                            c.id === conversationId
+                              ? "bg-white/10 text-white"
+                              : "text-[#c2c0b6] hover:bg-white/5"
+                          }`}
+                        >
+                          <span className="block truncate">
+                            {c.title || "Untitled chat"}
+                          </span>
+                          {pName && (
+                            <span className="block truncate text-xs text-[#9b9a95]">
+                              📁 {pName}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => deleteConvo(c.id)}
+                          className="absolute right-2 top-3 hidden text-xs text-[#9b9a95] hover:text-red-400 group-hover:block"
+                          aria-label="Delete chat"
+                        >
+                          ✕
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -306,8 +473,17 @@ export default function ChatPage() {
             <Link href="/menu" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Menu
             </Link>
+            <Link href="/projects" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
+              Projects
+            </Link>
             <Link href="/skills" className="rounded-lg px-2 py-1.5 hover:bg-white/5">
               Skills
+            </Link>
+            <Link
+              href="/computers"
+              className="rounded-lg px-2 py-1.5 hover:bg-white/5"
+            >
+              Computers
             </Link>
             <Link
               href="/connectors"
@@ -333,7 +509,7 @@ export default function ChatPage() {
 
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 px-4 py-3 md:px-6">
+        <header className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
           <button
             onClick={() => setSidebarOpen(true)}
             className="rounded-lg px-2 py-1 text-xl text-[#c2c0b6] hover:bg-white/5 md:hidden"
@@ -349,6 +525,28 @@ export default function ChatPage() {
                 <p className="truncate text-xs text-[#9b9a95]">{agent.model}</p>
               </div>
             </div>
+          )}
+
+          {projects.length > 0 && !conversationId && (
+            <select
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="ml-auto rounded-lg border border-white/10 bg-[#30302e] px-2 py-1 text-xs text-[#c2c0b6]"
+              aria-label="Project for this new chat"
+            >
+              <option value="">No project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  📁 {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {conversationId && projectName(activeProjectId) && (
+            <span className="ml-auto rounded-lg bg-white/5 px-2 py-1 text-xs text-[#c2c0b6]">
+              📁 {projectName(activeProjectId)}
+            </span>
           )}
         </header>
 
@@ -371,7 +569,7 @@ export default function ChatPage() {
               <p className="mt-24 text-center text-sm text-[#9b9a95]">
                 Loading chat...
               </p>
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 && pending.length === 0 ? (
               <div className="mt-20 flex flex-col items-center text-center">
                 <div key={agentId} className="pop-in">
                   <AgentAvatar style={agentStyle} color={agentColor} size={88} />
@@ -379,13 +577,32 @@ export default function ChatPage() {
                 <p className="mt-4 font-serif text-3xl sm:text-4xl">
                   How can {agent?.name ?? "I"} help you today?
                 </p>
+                {selectedProjectId && !conversationId && (
+                  <p className="mt-2 text-sm text-[#9b9a95]">
+                    Starting in 📁 {projectName(selectedProjectId)}
+                  </p>
+                )}
               </div>
             ) : (
               messages.map((m, i) =>
                 m.role === "user" ? (
                   <div key={i} className="flex justify-end">
-                    <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-[#3a3937] px-4 py-2.5 text-[15px]">
-                      {m.content}
+                    <div className="max-w-[85%] rounded-2xl bg-[#3a3937] px-4 py-2.5 text-[15px]">
+                      {m.content && (
+                        <div className="whitespace-pre-wrap">{m.content}</div>
+                      )}
+                      {m.attachments && m.attachments.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {m.attachments.map((a, j) => (
+                            <span
+                              key={`${a.path}-${j}`}
+                              className="rounded-lg bg-black/20 px-2 py-1 text-xs"
+                            >
+                              📄 {a.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -404,6 +621,39 @@ export default function ChatPage() {
                 )
               )
             )}
+
+            {pending.map((p) => (
+              <div key={p.id} className="flex gap-3">
+                <div className="mt-0.5 text-2xl">🖥️</div>
+                <div className="min-w-0 flex-1 rounded-xl border border-accent/40 bg-[#2a2927] p-4">
+                  <p className="text-sm text-[#c2c0b6]">
+                    {agent?.name ?? "The agent"} wants to run this on its
+                    computer:
+                  </p>
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-[#1b1a19] p-3 font-mono text-[13px] leading-6">
+                    <code>{p.command}</code>
+                  </pre>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={commandBusy !== null}
+                      onClick={() => handleCommand(p, "allow")}
+                      className="rounded-lg bg-[#d97757] px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-[#c6694a] disabled:opacity-40"
+                    >
+                      {commandBusy === p.id ? "Running..." : "Allow"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={commandBusy !== null}
+                      onClick={() => handleCommand(p, "deny")}
+                      className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-[#c2c0b6] transition hover:bg-white/10 disabled:opacity-40"
+                    >
+                      Deny
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
 
             {sending && (
               <div className="flex items-center gap-3">
@@ -431,31 +681,75 @@ export default function ChatPage() {
 
         {agents.length > 0 && (
           <div className="px-4 pb-4">
-            <form
-              onSubmit={send}
-              className="mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl border border-white/10 bg-[#30302e] p-2 shadow-lg focus-within:border-white/25"
-            >
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={onKeyDown}
-                rows={1}
-                placeholder={`Message ${agent?.name ?? "your agent"}`}
-                className="max-h-52 flex-1 resize-none bg-transparent px-3 py-2 text-[15px] outline-none placeholder:text-[#9b9a95]"
-              />
-              <button
-                type="submit"
-                disabled={sending || !input.trim()}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#d97757] text-lg font-bold text-white transition hover:bg-[#c6694a] disabled:opacity-40"
-                aria-label="Send"
+            <div className="mx-auto w-full max-w-3xl">
+              {pendingFiles.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {pendingFiles.map((f, i) => (
+                    <span
+                      key={`${f.name}-${i}`}
+                      className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#30302e] px-2.5 py-1 text-xs"
+                    >
+                      📄
+                      <span className="max-w-[160px] truncate">{f.name}</span>
+                      <span className="text-[#9b9a95]">{formatSize(f.size)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removePending(i)}
+                        className="text-[#9b9a95] hover:text-white"
+                        aria-label={`Remove ${f.name}`}
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <form
+                onSubmit={send}
+                className="flex w-full items-end gap-2 rounded-2xl border border-white/10 bg-[#30302e] p-2 shadow-lg focus-within:border-white/25"
               >
-                ↑
-              </button>
-            </form>
-            <p className="mt-2 text-center text-xs text-[#9b9a95]">
-              Enter to send, Shift+Enter for a new line
-            </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT}
+                  className="hidden"
+                  onChange={onPickFiles}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={sending || pendingFiles.length >= MAX_FILES}
+                  aria-label="Attach a file"
+                  title="Attach a file"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg text-[#c2c0b6] transition hover:bg-white/10 disabled:opacity-40"
+                >
+                  📎
+                </button>
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={onKeyDown}
+                  rows={1}
+                  placeholder={`Message ${agent?.name ?? "your agent"}`}
+                  className="max-h-52 flex-1 resize-none bg-transparent px-3 py-2 text-[15px] outline-none placeholder:text-[#9b9a95]"
+                />
+                <VoiceButton onText={addSpokenText} />
+                <button
+                  type="submit"
+                  disabled={sending || (!input.trim() && pendingFiles.length === 0)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#d97757] text-lg font-bold text-white transition hover:bg-[#c6694a] disabled:opacity-40"
+                  aria-label="Send"
+                >
+                  ↑
+                </button>
+              </form>
+              <p className="mt-2 text-center text-xs text-[#9b9a95]">
+                Enter to send, Shift+Enter for a new line
+              </p>
+            </div>
           </div>
         )}
       </div>
