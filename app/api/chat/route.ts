@@ -195,6 +195,14 @@ export async function POST(request: Request) {
     conversationId = convo.id;
   }
 
+  // Make sure we have a chat ID from here on
+  if (!conversationId) {
+    return NextResponse.json(
+      { error: "Could not find or create the conversation" },
+      { status: 500 }
+    );
+  }
+
   // 5. Save the user's message, with the list of attached files
   const { error: userMsgError } = await supabase.from("messages").insert({
     user_id: user.id,
